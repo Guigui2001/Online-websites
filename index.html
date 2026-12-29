@@ -1,0 +1,684 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="description" content="Call board: track which local businesses you have called, with results, notes and a street map.">
+<title>Gatineau call board</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Schibsted+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+:root{
+  /* layout idea: street map pinned left, call cards scroll right; river-blue accent, status colours carry the state */
+  --bg:#eef2f4; --surface:#ffffff; --ink:#14212b; --muted:#566874; --line:#d6dfe5; --accent:#0b6e8a; --accent-ink:#ffffff;
+  --grid:#dfe7ec; --map:#f7fafb;
+  --s-new:#0b6e8a; --s-no_answer:#a16207; --s-callback:#c2410c; --s-interested:#15803d; --s-won:#0f5132; --s-not_interested:#66727d; --s-skip:#8b97a1;
+  --font:'Schibsted Grotesk',system-ui,-apple-system,'Segoe UI',sans-serif; --mono:'IBM Plex Mono',ui-monospace,Menlo,monospace;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#0f171d; --surface:#17222a; --ink:#e6eef3; --muted:#93a5b1; --line:#2a3944; --accent:#4cb7d6; --accent-ink:#06222c; --grid:#1f2d36; --map:#122028;
+  --s-new:#4cb7d6; --s-no_answer:#e0a82e; --s-callback:#f08a4b; --s-interested:#4cc27f; --s-won:#7fd8a6; --s-not_interested:#8a98a3; --s-skip:#6a7882; color-scheme:dark;}}
+:root[data-theme="dark"]{
+  --bg:#0f171d; --surface:#17222a; --ink:#e6eef3; --muted:#93a5b1; --line:#2a3944; --accent:#4cb7d6; --accent-ink:#06222c; --grid:#1f2d36; --map:#122028;
+  --s-new:#4cb7d6; --s-no_answer:#e0a82e; --s-callback:#f08a4b; --s-interested:#4cc27f; --s-won:#7fd8a6; --s-not_interested:#8a98a3; --s-skip:#6a7882; color-scheme:dark;}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font-family:var(--font);font-size:16px;line-height:1.45}
+button,input,textarea{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{max-width:1240px;margin:0 auto;padding:20px 16px 8px;display:flex;flex-direction:column;gap:14px}
+.top h1{margin:0;font-size:1.7rem;line-height:1.1;font-weight:700;letter-spacing:-.01em;text-wrap:balance}
+.top p.sub{margin:4px 0 0;color:var(--muted);max-width:62ch}
+.stats{display:flex;flex-wrap:wrap;gap:10px}
+.stat{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:10px 14px;min-width:112px}
+.stat b{display:block;font-family:var(--mono);font-weight:500;font-size:1.5rem;line-height:1.1;font-variant-numeric:tabular-nums}
+.stat span{font-size:.82rem;color:var(--muted)}
+.prog{flex:1 1 240px;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:10px 14px;display:flex;flex-direction:column;justify-content:center;gap:6px}
+.prog .bar{height:8px;border-radius:99px;background:var(--grid);overflow:hidden}
+.prog .bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .3s}
+.prog span{font-size:.82rem;color:var(--muted)}
+.next{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;background:var(--surface);border:1px solid var(--line);border-left:6px solid var(--accent);border-radius:10px;padding:10px 14px}
+.next[hidden]{display:none}
+.next .lab{font-size:.78rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--accent)}
+.next .nm{flex:1 1 220px;min-width:0;display:flex;flex-direction:column}
+.next .nm b{font-size:1.05rem;overflow-wrap:anywhere}
+.next .nm span{font-size:.85rem;color:var(--muted)}
+.next .ph{font-family:var(--mono);font-size:1rem;color:var(--accent);font-variant-numeric:tabular-nums}
+.next button{border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:6px 12px;font-weight:600;cursor:pointer}
+</style>
+<header class="top">
+  <div>
+    <h1>Gatineau call board</h1>
+    <p class="sub">Every business you plan to call. Log the result after each call and it stays here, so nobody gets called twice.</p>
+  </div>
+  <div class="stats" id="stats" aria-live="polite">
+    <div class="stat"><b id="n-todo">0</b><span>To call</span></div>
+    <div class="stat"><b id="n-follow">0</b><span>Follow up</span></div>
+    <div class="stat"><b id="n-won">0</b><span>Won</span></div>
+    <div class="prog"><div class="bar" aria-hidden="true"><i id="bar"></i></div><span id="prog-t">Nothing loaded yet</span></div>
+  </div>
+  <div class="next" id="next" hidden>
+    <span class="lab">Next up</span>
+    <div class="nm"><b id="nx-name"></b><span id="nx-meta"></span></div>
+    <a class="ph" id="nx-ph"></a>
+    <button type="button" id="nx-show">Show on map</button>
+  </div>
+</header>
+
+<style>
+.wrap{max-width:1240px;margin:0 auto;padding:8px 16px 48px;display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-items:start}
+@media (min-width:980px){.wrap{grid-template-columns:minmax(0,1.05fr) minmax(0,1fr)}.mapbox{position:sticky;top:12px;max-height:calc(100vh - 24px);overflow-y:auto}}
+.mapbox{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:10px;isolation:isolate}
+.mapbar{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0 2px 8px;font-size:.82rem;color:var(--muted)}
+.zoom{display:flex;gap:6px}
+.zoom button{min-width:36px;height:36px;padding:0;border-radius:8px;border:1px solid var(--line);background:var(--surface);font-weight:700;font-size:1.05rem;cursor:pointer;line-height:1;display:grid;place-items:center}
+.zoom button.fit{font-size:.82rem;padding:0 10px}
+.lmap{height:440px;border-radius:8px;overflow:hidden;position:relative;z-index:0;background:var(--map)}
+.lmap[hidden]{display:none}
+#map[hidden]{display:none}
+#map svg{display:block;width:100%;height:auto;border-radius:8px;background:var(--map);touch-action:pan-y;cursor:grab;user-select:none;-webkit-user-select:none}
+#map svg:active{cursor:grabbing}
+.mapnote{margin:8px 4px 2px;font-size:.82rem;color:var(--muted)}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;margin:8px 4px 2px;font-size:.82rem;color:var(--muted)}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.legend i{width:11px;height:11px;border-radius:50%;background:var(--c);display:inline-block}
+.legend i.hollow{background:var(--surface);border:2.5px solid var(--c)}
+.lpin-wrap{background:none;border:0}
+.lpin{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;font:500 14px var(--mono);color:#fff;background:var(--c);border:2px solid #fff;box-shadow:0 1px 5px rgba(0,0,0,.45)}
+.lpin.fresh{background:#fff;color:#14212b;border:3.5px solid var(--c)}
+.lpin.dim{opacity:.65}
+.lpin.sel{outline:3px solid #14212b;outline-offset:2px}
+.pin{cursor:pointer}
+.pin circle.dot{fill:var(--c);stroke:var(--surface);stroke-width:2}
+.pin.fresh circle.dot{fill:var(--surface);stroke:var(--c);stroke-width:3.5}
+.pin text.n{fill:#fff;font-family:var(--mono);font-size:14px;font-weight:500;text-anchor:middle;dominant-baseline:central;pointer-events:none}
+.pin.fresh text.n{fill:var(--ink)}
+.pin.dim{opacity:.6}
+.pin .ring{fill:none;stroke:var(--ink);stroke-width:2.5;display:none}
+.pin.sel .ring{display:block}
+.pin .tick{fill:var(--surface);stroke:var(--c);stroke-width:2}
+.pin .tickmark{fill:none;stroke:var(--c);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.lbl{font-size:14.5px;font-weight:600;fill:var(--ink);paint-order:stroke;stroke:var(--map);stroke-width:4;stroke-linejoin:round;pointer-events:none}
+.gl{stroke:var(--grid);stroke-width:1}
+.axis{font-family:var(--mono);font-size:12.5px;fill:var(--muted)}
+.selbox{margin-top:10px;border:1px solid var(--line);border-left:6px solid var(--c);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:8px;background:var(--bg)}
+.selbox[hidden]{display:none}
+.sb-head{display:flex;gap:10px;align-items:flex-start}
+.sb-head .num{flex:none;width:26px;height:26px;border-radius:50%;background:var(--ink);color:var(--surface);display:grid;place-items:center;font-family:var(--mono);font-size:.8rem}
+.sb-t{flex:1;min-width:0;display:flex;flex-direction:column}
+.sb-t b{overflow-wrap:anywhere}
+.sb-t span{font-size:.84rem;color:var(--muted)}
+.sb-t a{font-family:var(--mono);color:var(--accent);font-size:.95rem}
+.sb-x{border:0;background:transparent;font-size:1.3rem;line-height:1;cursor:pointer;color:var(--muted);padding:2px 6px}
+</style>
+<main class="wrap">
+  <section class="mapbox" aria-label="Map of businesses">
+    <div class="mapbar">
+      <span id="map-hint">Drag the map to pan</span>
+      <div class="zoom">
+        <button type="button" id="z-out" aria-label="Zoom out">−</button>
+        <button type="button" id="z-in" aria-label="Zoom in">+</button>
+        <button type="button" id="z-fit" class="fit" aria-label="Fit all pins">Fit</button>
+      </div>
+    </div>
+    <div id="lmap" class="lmap" hidden></div>
+    <div id="map"></div>
+    <div class="selbox" id="selbox" hidden>
+      <div class="sb-head">
+        <span class="num" id="sb-num"></span>
+        <div class="sb-t"><b id="sb-name"></b><span id="sb-meta"></span><a id="sb-ph"></a></div>
+        <button type="button" class="sb-x" id="sb-x" aria-label="Close">×</button>
+      </div>
+      <div class="acts" id="sb-acts" role="group" aria-label="Log a call result"></div>
+    </div>
+    <div class="legend" id="legend"></div>
+    <p class="mapnote" id="map-note"></p>
+  </section>
+
+  <section aria-label="Businesses">
+    <style>
+    .tabs{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
+    .tab{border:1px solid var(--line);background:var(--surface);border-radius:99px;padding:7px 14px;cursor:pointer;font-weight:600;font-size:.92rem}
+    .tab span{font-family:var(--mono);font-weight:400;color:var(--muted);margin-left:6px}
+    .tab[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+    .tab[aria-pressed="true"] span{color:inherit;opacity:.85}
+    .empty{background:var(--surface);border:1px dashed var(--line);border-radius:12px;padding:22px 18px;color:var(--muted)}
+    .empty[hidden]{display:none}
+    </style>
+    <div class="tabs" id="tabs" role="group" aria-label="Filter businesses"></div>
+    <div id="empty" class="empty" hidden></div>
+    <style>
+    .cards{display:flex;flex-direction:column;gap:12px}
+    .card{background:var(--surface);border:1px solid var(--line);border-left:6px solid var(--c);border-radius:12px;padding:14px 14px 12px;display:flex;flex-direction:column;gap:10px;scroll-margin-top:12px}
+    .card[hidden]{display:none}
+    .card.sel{box-shadow:0 0 0 2px var(--ink)}
+    .st-new{--c:var(--s-new)}.st-no_answer{--c:var(--s-no_answer)}.st-callback{--c:var(--s-callback)}.st-interested{--c:var(--s-interested)}.st-won{--c:var(--s-won)}.st-not_interested{--c:var(--s-not_interested)}.st-skip{--c:var(--s-skip)}
+    .ch{display:flex;gap:10px;align-items:flex-start}
+    .num{flex:none;width:28px;height:28px;border-radius:50%;background:var(--ink);color:var(--surface);display:grid;place-items:center;font-family:var(--mono);font-size:.85rem}
+    .ttl{flex:1;min-width:0}
+    .ttl h3{margin:0;font-size:1.08rem;line-height:1.2;overflow-wrap:anywhere}
+    .meta{margin:2px 0 0;font-size:.85rem;color:var(--muted)}
+    .chip{flex:none;border:1.5px solid var(--c);color:var(--c);border-radius:99px;padding:2px 10px;font-size:.8rem;font-weight:600;white-space:nowrap}
+    .fit{margin:0;font-size:.88rem;display:flex;flex-direction:column;gap:3px}
+    .fit b{font-weight:600}
+    .fit .tag{align-self:flex-start;font-size:.76rem;font-weight:600;border-radius:6px;padding:1px 8px;background:var(--grid);color:var(--ink)}
+    .fit .tag.strong{background:var(--s-interested);color:#fff}
+    .fit .tag.caution{background:var(--s-no_answer);color:#fff}
+    :root[data-theme="dark"] .fit .tag.strong,:root[data-theme="dark"] .fit .tag.caution{color:#06151c}
+    @media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .fit .tag.strong,:root:not([data-theme="light"]) .fit .tag.caution{color:#06151c}}
+    .contact{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:.9rem;margin:0}
+    .contact a{color:var(--accent);text-underline-offset:2px;overflow-wrap:anywhere}
+    .contact .ph{font-family:var(--mono);font-size:.95rem;font-variant-numeric:tabular-nums}
+    .addr{margin:0;font-size:.85rem;color:var(--muted)}
+    .acts{display:flex;flex-wrap:wrap;gap:6px}
+    .acts button{border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:6px 10px;font-size:.86rem;font-weight:600;cursor:pointer}
+    .acts button[aria-pressed="true"]{background:var(--c);border-color:var(--c);color:#fff}
+    :root[data-theme="dark"] .acts button[aria-pressed="true"]{color:#06151c}
+    @media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .acts button[aria-pressed="true"]{color:#06151c}}
+    .acts button.reset{background:transparent;border-style:dashed;color:var(--muted);font-weight:500}
+    .card label{font-size:.82rem;color:var(--muted);display:flex;flex-direction:column;gap:4px}
+    .card textarea{width:100%;min-height:64px;resize:vertical;border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:8px 10px;color:var(--ink)}
+    .last{margin:0;font-size:.82rem;color:var(--muted)}
+    .card details{font-size:.84rem;color:var(--muted)}
+    .card summary{cursor:pointer}
+    .card ol{margin:6px 0 0;padding-left:18px;display:flex;flex-direction:column;gap:2px}
+    .nopin{margin:0;font-size:.8rem;color:var(--muted)}
+    </style>
+    <div class="cards" id="cards"></div>
+
+    <style>
+    .add,.backup{margin-top:18px;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+    .add summary,.backup summary{cursor:pointer;font-weight:600}
+    .add form{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-top:12px}
+    .add label{display:flex;flex-direction:column;gap:4px;font-size:.82rem;color:var(--muted)}
+    .add input{border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:8px 10px;color:var(--ink)}
+    .add .go{grid-column:1/-1;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+    .add button,.backup button{border:0;background:var(--accent);color:var(--accent-ink);border-radius:8px;padding:9px 16px;font-weight:700;cursor:pointer}
+    .backup button.alt{background:var(--bg);color:var(--ink);border:1px solid var(--line)}
+    .add .hint,.backup p{font-size:.84rem;color:var(--muted)}
+    .backup .row{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px}
+    .backup input[type=file]{display:none}
+    .sync{margin:10px 2px 0;font-size:.8rem;color:var(--muted);min-height:1.2em}
+    </style>
+    <details class="add">
+      <summary>Add a business by hand</summary>
+      <form id="add-form" autocomplete="off">
+        <label>Business name<input id="add-name" required></label>
+        <label>Phone<input id="add-phone" inputmode="tel"></label>
+        <label>Website<input id="add-site" placeholder="example.ca"></label>
+        <label>Address<input id="add-addr" placeholder="Street, city"></label>
+        <div class="go"><button type="submit">Add to board</button><span class="hint">With an address, it's pinned on the map automatically.</span></div>
+      </form>
+    </details>
+    <details class="backup">
+      <summary>Backup and restore</summary>
+      <p>Your list is saved in this browser only. Download a backup now and then, and use it to move the board to another phone or computer.</p>
+      <div class="row">
+        <button type="button" id="bk-save">Download backup</button>
+        <button type="button" class="alt" id="bk-pick">Restore from backup</button>
+        <input type="file" id="bk-file" accept="application/json,.json">
+      </div>
+    </details>
+    <p class="sync" id="sync" role="status"></p>
+  </section>
+</main>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+(function(){
+  var NS='http://www.w3.org/2000/svg',W=640,H=440,KEY='gatineau-call-board-v1';
+  var ST={
+    new:{label:'To call',group:'todo'},
+    no_answer:{label:'No answer',group:'follow'},
+    callback:{label:'Call back',group:'follow'},
+    interested:{label:'Interested',group:'follow'},
+    won:{label:'Won',group:'done'},
+    not_interested:{label:'Not interested',group:'done'},
+    skip:{label:'Skipped',group:'done'}
+  };
+  var ORDER=['no_answer','callback','interested','not_interested','won','skip'];
+  var TABS=[['todo','To call'],['follow','Follow up'],['done','Done'],['all','All']];
+  var FIT_RANK={strong:0,ok:1,caution:3};
+
+
+  var state={items:[],selected:null,filter:'todo',view:{z:1,dLng:0,dLat:0},proj:null};
+  try{var f=localStorage.getItem('gcb-filter');if(f&&TABS.some(function(t){return t[0]===f}))state.filter=f}catch(e){}
+
+  function $(id){return document.getElementById(id)}
+  function svg(tag,attrs,text){var e=document.createElementNS(NS,tag);for(var k in attrs)e.setAttribute(k,attrs[k]);if(text!=null)e.textContent=text;return e}
+  function when(iso){try{return new Date(iso).toLocaleString('en-CA',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})}catch(e){return iso}}
+  function stat(it){return ST[it.status]?it.status:'new'}
+  function group(it){return ST[stat(it)].group}
+  function find(id){return state.items.find(function(x){return x.id===id})}
+  function hasPin(it){return typeof it.lat==='number'&&typeof it.lng==='number'}
+  function sync(msg){$('sync').textContent=msg||''}
+  function phoneHref(p){return 'tel:'+String(p).replace(/[^\d+]/g,'')}
+
+  /* ---------- storage: this browser's localStorage ---------- */
+  function loadItems(){
+    try{var raw=localStorage.getItem(KEY);if(raw){var a=JSON.parse(raw);if(Array.isArray(a))return a}}catch(e){}
+    return null;
+  }
+  function store(){
+    try{localStorage.setItem(KEY,JSON.stringify(state.items));return true}catch(e){return false}
+  }
+  function saved(){sync(store()?'Saved on this device':'Could not save: this browser is blocking or has filled its storage.')}
+  function save(id,patch){
+    var it=find(id);if(it)Object.assign(it,patch);
+    render();saved();
+  }
+  function setStatus(id,s){
+    var it=find(id);if(!it||stat(it)===s)return;
+    var now=new Date().toISOString();
+    var log=(it.log||[]).slice();log.push({at:now,status:s});
+    var patch={status:s,log:log};
+    if(s!=='new'&&s!=='skip')patch.lastCalledAt=now;
+    save(id,patch);
+  }
+  var noteTimers={};
+  function queueNote(id,val){clearTimeout(noteTimers[id]);noteTimers[id]=setTimeout(function(){flushNote(id,val)},600)}
+  function flushNote(id,val){
+    clearTimeout(noteTimers[id]);
+    var it=find(id);if(!it||(it.notes||'')===val)return;
+    it.notes=val;saved();
+  }
+
+  /* ---------- summary, next up, tabs ---------- */
+  function counts(){
+    var c={todo:0,follow:0,done:0,all:state.items.length,won:0};
+    state.items.forEach(function(it){c[group(it)]++;if(stat(it)==='won')c.won++});
+    return c;
+  }
+  function rank(it){var r=FIT_RANK[it.fit];return r==null?2:r}
+  function nextUp(){
+    var c=state.items.filter(function(it){return stat(it)==='new'});
+    c.sort(function(a,b){return rank(a)-rank(b)});
+    return c[0]||null;
+  }
+  function renderSummary(){
+    var c=counts();
+    $('n-todo').textContent=c.todo;$('n-follow').textContent=c.follow;$('n-won').textContent=c.won;
+    var cleared=c.all-c.todo;
+    $('bar').style.width=(c.all?Math.round(cleared/c.all*100):0)+'%';
+    $('prog-t').textContent=c.all?(cleared+' of '+c.all+' businesses worked'):'No businesses yet';
+    var tabs=$('tabs');
+    if(!tabs.children.length){
+      TABS.forEach(function(t){
+        var b=document.createElement('button');b.type='button';b.className='tab';b.dataset.f=t[0];
+        b.appendChild(document.createTextNode(t[1]));b.appendChild(document.createElement('span'));tabs.appendChild(b);
+      });
+    }
+    Array.prototype.forEach.call(tabs.children,function(b){
+      b.setAttribute('aria-pressed',String(b.dataset.f===state.filter));
+      b.lastChild.textContent=c[b.dataset.f];
+    });
+    var nx=nextUp(),box=$('next');
+    if(!nx){box.hidden=true;return}
+    box.hidden=false;box.dataset.id=nx.id;
+    $('nx-name').textContent=nx.name||'Unnamed business';
+    var meta=[];if(nx.fitLabel)meta.push(nx.fitLabel);if(typeof nx.rating==='number')meta.push(nx.rating.toFixed(1)+' on Google');
+    $('nx-meta').textContent=meta.join(' · ');
+    var ph=$('nx-ph');if(nx.phone){ph.textContent=nx.phone;ph.href=phoneHref(nx.phone);ph.hidden=false}else ph.hidden=true;
+    $('nx-show').hidden=!hasPin(nx);
+  }
+
+  /* ---------- cards ---------- */
+  var cardEls={};
+  var SKEL='<div class="ch"><span class="num"></span><div class="ttl"><h3></h3><p class="meta"></p></div><span class="chip"></span></div>'
+   +'<p class="fit"></p>'
+   +'<div class="contact"><a class="ph"></a><a class="site" target="_blank" rel="noopener"></a><a class="gm" target="_blank" rel="noopener">Open in Google Maps</a></div>'
+   +'<p class="addr"></p>'
+   +'<div class="acts" role="group" aria-label="Log a call result"></div>'
+   +'<label>Notes from the call<textarea rows="2" placeholder="Who you spoke to, what they said, when to call back"></textarea></label>'
+   +'<p class="last"></p>'
+   +'<details><summary>Call history</summary><ol></ol></details>'
+   +'<p class="nopin" hidden>No pin on the map. Add a full street address to this business to pin it.</p>';
+  function addActButtons(acts){
+    ORDER.forEach(function(s){var b=document.createElement('button');b.type='button';b.dataset.s=s;b.textContent=ST[s].label;acts.appendChild(b)});
+    var r=document.createElement('button');r.type='button';r.className='reset';r.dataset.s='new';r.textContent='Back to To call';acts.appendChild(r);
+  }
+  function setPressed(acts,s){Array.prototype.forEach.call(acts.querySelectorAll('button'),function(b){b.setAttribute('aria-pressed',String(b.dataset.s===s))})}
+  function makeCard(id){
+    var a=document.createElement('article');a.className='card';a.dataset.id=id;a.innerHTML=SKEL;
+    addActButtons(a.querySelector('.acts'));
+    var ta=a.querySelector('textarea');
+    ta.addEventListener('input',function(){queueNote(id,ta.value)});
+    ta.addEventListener('blur',function(){flushNote(id,ta.value)});
+    a.addEventListener('click',function(e){
+      var b=e.target.closest('button[data-s]');
+      if(b){setStatus(id,b.dataset.s);return}
+      if(e.target.closest('a,textarea,summary,details'))return;
+      select(id,false);
+    });
+    return a;
+  }
+  function host(u){return String(u).replace(/^https?:\/\//,'').replace(/^www\./,'').replace(/\/$/,'')}
+  function fillCard(a,it,n){
+    var s=stat(it);
+    a.className='card st-'+s+(state.selected===it.id?' sel':'');
+    a.hidden=!(state.filter==='all'||group(it)===state.filter);
+    a.querySelector('.num').textContent=n;
+    a.querySelector('h3').textContent=it.name||'Unnamed business';
+    var meta=[];
+    if(typeof it.rating==='number')meta.push(it.rating.toFixed(1)+' on Google'+(it.reviews?' · '+it.reviews+' reviews':''));
+    var mp=a.querySelector('.meta');mp.textContent=meta.join(' · ');mp.hidden=!meta.length;
+    a.querySelector('.chip').textContent=ST[s].label;
+    var fit=a.querySelector('.fit');fit.textContent='';
+    if(it.fitLabel||it.siteNote){
+      if(it.fitLabel){var t=document.createElement('span');t.className='tag '+(it.fit||'');t.textContent=it.fitLabel;fit.appendChild(t)}
+      if(it.siteNote){var p=document.createElement('span');p.textContent=it.siteNote;fit.appendChild(p)}
+      if(it.pitch){var q=document.createElement('span');var bb=document.createElement('b');bb.textContent='Angle: ';q.appendChild(bb);q.appendChild(document.createTextNode(it.pitch));fit.appendChild(q)}
+      fit.hidden=false;
+    }else fit.hidden=true;
+    var ph=a.querySelector('.ph');
+    if(it.phone){ph.textContent=it.phone;ph.href=phoneHref(it.phone);ph.hidden=false}else ph.hidden=true;
+    var site=a.querySelector('.site');
+    if(it.website&&/^https:\/\//.test(it.website)){site.textContent=host(it.website);site.href=it.website;site.hidden=false}else site.hidden=true;
+    var gm=a.querySelector('.gm'),q2=[it.name,it.address].filter(Boolean).join(' ');
+    if(q2){gm.href='https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(q2);gm.hidden=false}else gm.hidden=true;
+    var ad=a.querySelector('.addr');ad.textContent=it.address||'';ad.hidden=!it.address;
+    setPressed(a.querySelector('.acts'),s);
+    var ta=a.querySelector('textarea');
+    if(document.activeElement!==ta&&ta.value!==(it.notes||''))ta.value=it.notes||'';
+    a.querySelector('.last').textContent=it.lastCalledAt?('Last result: '+ST[s].label+' · '+when(it.lastCalledAt)):'Not called yet.';
+    var dt=a.querySelector('details'),ol=dt.querySelector('ol');ol.textContent='';
+    var log=(it.log||[]).slice().reverse();
+    log.forEach(function(e){var li=document.createElement('li');li.textContent=when(e.at)+' — '+((ST[e.status]||{}).label||e.status);ol.appendChild(li)});
+    dt.hidden=!log.length;
+    a.querySelector('.nopin').hidden=hasPin(it);
+  }
+  function renderCards(){
+    var box=$('cards'),ids={};
+    state.items.forEach(function(it,i){
+      ids[it.id]=1;
+      var a=cardEls[it.id];
+      if(!a){a=cardEls[it.id]=makeCard(it.id);box.appendChild(a)}
+      fillCard(a,it,i+1);
+    });
+    Object.keys(cardEls).forEach(function(id){if(!ids[id]){cardEls[id].remove();delete cardEls[id]}});
+    var vis=state.items.filter(function(it){return state.filter==='all'||group(it)===state.filter}).length,em=$('empty');
+    if(!state.items.length){em.hidden=false;em.textContent='No businesses on the board yet. Add one below, or open "Backup and restore" to load your list.'}
+    else if(!vis){
+      em.hidden=false;
+      em.textContent=state.filter==='todo'?'Everyone on the board has been worked. New businesses show up here as "To call".':state.filter==='follow'?'Nothing to follow up on right now.':'Nothing here yet.';
+    }else em.hidden=true;
+  }
+
+  /* ---------- selected-business strip under the map ---------- */
+  function renderSel(){
+    var box=$('selbox'),it=state.selected&&find(state.selected);
+    if(!it){box.hidden=true;return}
+    var s=stat(it),n=state.items.indexOf(it)+1;
+    box.hidden=false;box.className='selbox st-'+s;
+    $('sb-num').textContent=n;
+    $('sb-name').textContent=it.name||'Unnamed business';
+    $('sb-meta').textContent=ST[s].label+(it.lastCalledAt?' · '+when(it.lastCalledAt):'');
+    var ph=$('sb-ph');if(it.phone){ph.textContent=it.phone;ph.href=phoneHref(it.phone);ph.hidden=false}else ph.hidden=true;
+    var acts=$('sb-acts');if(!acts.children.length)addActButtons(acts);
+    setPressed(acts,s);
+  }
+
+  function renderLegend(){
+    var lg=$('legend');if(lg.children.length)return;
+    [['new','To call',1]].concat(ORDER.map(function(s){return [s,ST[s].label,0]})).forEach(function(r){
+      var sp=document.createElement('span');sp.className='st-'+r[0];
+      var i=document.createElement('i');if(r[2])i.className='hollow';sp.appendChild(i);sp.appendChild(document.createTextNode(r[1]));lg.appendChild(sp);
+    });
+  }
+
+  /* ---------- street map (Leaflet + OpenStreetMap) ---------- */
+  var lmap=null,lgroup=null,fittedFor=-1,useLeaflet=false;
+  function initLeaflet(){
+    if(lmap)return true;
+    if(typeof window.L==='undefined'||!window.L.map)return false;
+    try{
+      lmap=L.map('lmap',{zoomControl:false}).setView([45.4765,-75.7013],12);
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'}).addTo(lmap);
+      lgroup=L.layerGroup().addTo(lmap);
+      $('lmap').hidden=false;$('map').hidden=true;
+      $('map-hint').textContent='Drag to pan, scroll or pinch to zoom';
+      $('map-note').textContent='Map data from OpenStreetMap contributors.';
+      setTimeout(function(){lmap.invalidateSize()},0);
+      useLeaflet=true;
+      return true;
+    }catch(e){lmap=null;useLeaflet=false;return false}
+  }
+  function fitLeaflet(){
+    var pts=state.items.filter(hasPin).map(function(it){return [it.lat,it.lng]});
+    if(!pts.length)return;
+    if(pts.length===1)lmap.setView(pts[0],14);else lmap.fitBounds(pts,{padding:[40,40],maxZoom:14});
+    fittedFor=pts.length;
+  }
+  function renderLeaflet(){
+    lgroup.clearLayers();
+    var n=0;
+    state.items.forEach(function(it,i){
+      if(!hasPin(it))return;
+      n++;
+      var s=stat(it);
+      var cls='lpin st-'+s+(s==='new'?' fresh':'')+((s==='skip'||s==='not_interested')?' dim':'')+(state.selected===it.id?' sel':'');
+      var icon=L.divIcon({className:'lpin-wrap',html:'<div class="'+cls+'">'+(i+1)+'</div>',iconSize:[34,34],iconAnchor:[17,17]});
+      var m=L.marker([it.lat,it.lng],{icon:icon,title:(i+1)+'. '+(it.name||'Business')+', '+ST[s].label,keyboard:true,riseOnHover:true});
+      var tip=document.createElement('span');tip.textContent=it.name||'';
+      m.bindTooltip(tip,{direction:'right',offset:[18,0]});
+      m.on('click',function(){select(it.id,true)});
+      m.addTo(lgroup);
+    });
+    if(n&&fittedFor!==n)fitLeaflet();
+  }
+
+  /* ---------- fallback map: plain distance grid, used only if Leaflet can't load ---------- */
+  var root=null,drag=null,suppress=false,mapQueued=false;
+  function scheduleMap(){if(mapQueued)return;mapQueued=true;requestAnimationFrame(function(){mapQueued=false;renderGrid()})}
+  function ensureRoot(){
+    if(root)return root;
+    root=svg('svg',{viewBox:'0 0 '+W+' '+H,role:'img'});
+    $('map').appendChild(root);
+    root.addEventListener('pointerdown',function(e){if(e.button!==0)return;drag={id:e.pointerId,x:e.clientX,y:e.clientY,moved:false}});
+    root.addEventListener('pointermove',function(e){
+      if(!drag||e.pointerId!==drag.id||!state.proj)return;
+      var dx=e.clientX-drag.x,dy=e.clientY-drag.y;
+      if(!drag.moved&&Math.hypot(dx,dy)<5)return;
+      if(!drag.moved){drag.moved=true;try{root.setPointerCapture(e.pointerId)}catch(x){}}
+      drag.x=e.clientX;drag.y=e.clientY;
+      var u=W/root.getBoundingClientRect().width,p=state.proj;
+      state.view.dLng-=dx*u/(p.k*p.sc);state.view.dLat+=dy*u/p.sc;
+      scheduleMap();
+    });
+    function end(e){
+      if(!drag||e.pointerId!==drag.id)return;
+      if(drag.moved){try{root.releasePointerCapture(e.pointerId)}catch(x){}suppress=true;setTimeout(function(){suppress=false},0)}
+      drag=null;
+    }
+    root.addEventListener('pointerup',end);root.addEventListener('pointercancel',end);
+    return root;
+  }
+  function renderGrid(){
+    var r=ensureRoot();
+    while(r.firstChild)r.removeChild(r.firstChild);
+    var pts=[];state.items.forEach(function(it,i){if(hasPin(it))pts.push({it:it,n:i+1})});
+    r.setAttribute('aria-label','Pin map of '+pts.length+' businesses');
+    if(!pts.length){
+      state.proj=null;
+      r.appendChild(svg('text',{x:W/2,y:H/2,'text-anchor':'middle',class:'axis'},'No pins yet'));
+      return;
+    }
+    var lats=pts.map(function(p){return p.it.lat}),lngs=pts.map(function(p){return p.it.lng});
+    var minLat=Math.min.apply(null,lats),maxLat=Math.max.apply(null,lats),minLng=Math.min.apply(null,lngs),maxLng=Math.max.apply(null,lngs);
+    var midLat=(minLat+maxLat)/2,midLng=(minLng+maxLng)/2,k=Math.cos(midLat*Math.PI/180);
+    var dx=Math.max((maxLng-minLng)*k,0.06),dy=Math.max(maxLat-minLat,0.06);
+    var P=64,sc0=Math.min((W-2*P)/dx,(H-2*P)/dy),sc=sc0*state.view.z;
+    var cLat=midLat+state.view.dLat,cLng=midLng+state.view.dLng;
+    state.proj={k:k,sc:sc,midLat:midLat,midLng:midLng};
+    function X(lng){return W/2+(lng-cLng)*k*sc}
+    function Y(lat){return H/2-(lat-cLat)*sc}
+    var kmPerDeg=111.32,kmPx=kmPerDeg/sc;
+    var steps=[0.1,0.2,0.5,1,2,5,10,20,50],step=steps[steps.length-1];
+    for(var i=0;i<steps.length;i++){if(steps[i]/kmPx>=70){step=steps[i];break}}
+    var dLat=step/kmPerDeg,dLng=step/(kmPerDeg*k);
+    var latTop=cLat+(H/2)/sc,latBot=cLat-(H/2)/sc,lngL=cLng-(W/2)/(k*sc),lngR=cLng+(W/2)/(k*sc);
+    for(var la=Math.ceil(latBot/dLat)*dLat;la<=latTop;la+=dLat)r.appendChild(svg('line',{x1:0,x2:W,y1:Y(la),y2:Y(la),class:'gl'}));
+    for(var lo=Math.ceil(lngL/dLng)*dLng;lo<=lngR;lo+=dLng)r.appendChild(svg('line',{y1:0,y2:H,x1:X(lo),x2:X(lo),class:'gl'}));
+    r.appendChild(svg('rect',{x:16,y:H-26,width:step/kmPx,height:4,style:'fill:var(--muted)'}));
+    r.appendChild(svg('text',{x:16,y:H-32,class:'axis'},'Grid squares: '+(step<1?(step*1000)+' m':step+' km')));
+    r.appendChild(svg('text',{x:22,y:18,class:'axis','text-anchor':'middle'},'N'));
+    r.appendChild(svg('path',{d:'M22 40V24M16 30l6-7 6 7',fill:'none',style:'stroke:var(--muted)','stroke-width':'2','stroke-linecap':'round','stroke-linejoin':'round'}));
+    var labelAll=pts.length<=6||state.view.z>=2.5;
+    pts.forEach(function(p){p.x=X(p.it.lng);p.y=Y(p.it.lat)});
+    var vis=pts.filter(function(p){return p.x>=-40&&p.x<=W+40&&p.y>=-40&&p.y<=H+40});
+    var boxes=vis.map(function(p){return [p.x-19,p.y-19,p.x+19,p.y+19]});
+    function hit(a,b){return a[0]<b[2]&&a[2]>b[0]&&a[1]<b[3]&&a[3]>b[1]}
+    vis.slice().sort(function(a,b){return (b.it.id===state.selected)-(a.it.id===state.selected)}).forEach(function(p){
+      var forced=p.it.id===state.selected;
+      if(!labelAll&&!forced)return;
+      var text=p.it.name||'',w=text.length*8.2+6,x=p.x,y=p.y;
+      var opts=[
+        {tx:x+24,ty:y+5,an:'start',b:[x+20,y-10,x+24+w,y+10]},
+        {tx:x-24,ty:y+5,an:'end',b:[x-24-w,y-10,x-20,y+10]},
+        {tx:x+14,ty:y-26,an:'end',b:[x+14-w,y-42,x+14,y-22]},
+        {tx:x-14,ty:y-26,an:'start',b:[x-14,y-42,x-14+w,y-22]},
+        {tx:x+14,ty:y+38,an:'end',b:[x+14-w,y+22,x+14,y+42]},
+        {tx:x-14,ty:y+38,an:'start',b:[x-14,y+22,x-14+w,y+42]},
+        {tx:x,ty:y-26,an:'middle',b:[x-w/2,y-42,x+w/2,y-22]}
+      ];
+      var pick=null;
+      for(var i=0;i<opts.length&&!pick;i++){
+        var o=opts[i];
+        if(o.b[0]<4||o.b[2]>W-4||o.b[1]<4||o.b[3]>H-4)continue;
+        if(!boxes.some(function(bx){return hit(o.b,bx)}))pick=o;
+      }
+      if(!pick&&forced)pick=opts.find(function(o){return o.b[0]>=4&&o.b[2]<=W-4&&o.b[1]>=4&&o.b[3]<=H-4})||opts[0];
+      if(pick){boxes.push(pick.b);p.label=pick}
+    });
+    vis.slice().sort(function(a,b){return (a.it.id===state.selected)-(b.it.id===state.selected)}).forEach(function(p){
+      var it=p.it,s=stat(it),x=p.x,y=p.y;
+      var g=svg('g',{class:'pin st-'+s+(s==='new'?' fresh':'')+((s==='skip'||s==='not_interested')?' dim':'')+(state.selected===it.id?' sel':''),tabindex:0,role:'button','aria-label':p.n+'. '+(it.name||'Business')+', '+ST[s].label});
+      g.appendChild(svg('circle',{class:'ring',cx:x,cy:y,r:22}));
+      g.appendChild(svg('circle',{class:'dot',cx:x,cy:y,r:16}));
+      g.appendChild(svg('text',{class:'n',x:x,y:y},String(p.n)));
+      if(s==='won'){g.appendChild(svg('circle',{class:'tick',cx:x+14,cy:y-14,r:8}));g.appendChild(svg('path',{class:'tickmark',d:'M'+(x+10.5)+' '+(y-14)+'l2.6 2.8 5-5.6'}))}
+      if(p.label)g.appendChild(svg('text',{class:'lbl',x:p.label.tx,y:p.label.ty,'text-anchor':p.label.an},it.name||''));
+      g.appendChild(svg('title',{},p.n+'. '+(it.name||'')+' — '+ST[s].label));
+      g.addEventListener('click',function(){if(suppress)return;select(it.id,true)});
+      g.addEventListener('keydown',function(e){if(e.key==='Enter'||e.key===' '){e.preventDefault();select(it.id,true)}});
+      r.appendChild(g);
+    });
+  }
+  function renderMap(){
+    if(useLeaflet||initLeaflet())renderLeaflet();
+    else{
+      $('map-hint').textContent='Drag the map to pan';
+      $('map-note').textContent="The street map couldn't load, so pins are shown on a plain distance grid. Check your connection and reload.";
+      renderGrid();
+    }
+  }
+
+  /* ---------- select, render ---------- */
+  function select(id,scroll){
+    state.selected=id;
+    var it=find(id);
+    if(it&&state.filter!=='all'&&group(it)!==state.filter)state.filter=group(it);
+    if(it&&hasPin(it)){
+      if(useLeaflet&&lmap)lmap.panTo([it.lat,it.lng]);
+      else if(state.proj&&state.view.z>1){state.view.dLng=it.lng-state.proj.midLng;state.view.dLat=it.lat-state.proj.midLat}
+    }
+    render();
+    if(scroll&&cardEls[id])cardEls[id].scrollIntoView({behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth',block:'nearest'});
+  }
+  function render(){renderSummary();renderCards();renderSel();renderLegend();renderMap()}
+
+  $('tabs').addEventListener('click',function(e){
+    var b=e.target.closest('button[data-f]');if(!b)return;
+    state.filter=b.dataset.f;try{localStorage.setItem('gcb-filter',state.filter)}catch(x){}
+    render();
+  });
+  function zoom(f){
+    if(useLeaflet&&lmap){f>1?lmap.zoomIn():lmap.zoomOut();return}
+    state.view.z=Math.min(40,Math.max(0.5,state.view.z*f));renderGrid();
+  }
+  $('z-in').addEventListener('click',function(){zoom(1.6)});
+  $('z-out').addEventListener('click',function(){zoom(1/1.6)});
+  $('z-fit').addEventListener('click',function(){
+    if(useLeaflet&&lmap)fitLeaflet();else{state.view={z:1,dLng:0,dLat:0};renderGrid()}
+  });
+  $('nx-show').addEventListener('click',function(){var id=$('next').dataset.id;if(id)select(id,true)});
+  $('sb-x').addEventListener('click',function(){state.selected=null;render()});
+  $('sb-acts').addEventListener('click',function(e){var b=e.target.closest('button[data-s]');if(b&&state.selected)setStatus(state.selected,b.dataset.s)});
+
+  /* ---------- add a business, with address lookup ---------- */
+  function sortItems(){state.items.sort(function(a,b){var x=a.addedAt||'',y=b.addedAt||'';return x<y?-1:x>y?1:(a.id<b.id?-1:1)})}
+  function geocode(addr){
+    var q=addr;if(!/gatineau|ottawa|qc\b|quebec|québec|ontario|\bon\b/i.test(q))q+=', Gatineau, Quebec, Canada';
+    return fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=ca&q='+encodeURIComponent(q))
+      .then(function(r){if(!r.ok)throw new Error('lookup failed');return r.json()})
+      .then(function(j){return j&&j[0]?{lat:parseFloat(j[0].lat),lng:parseFloat(j[0].lon)}:null});
+  }
+  $('add-form').addEventListener('submit',function(e){
+    e.preventDefault();
+    var name=$('add-name').value.trim();if(!name)return;
+    var site=$('add-site').value.trim();if(site&&!/^https?:\/\//i.test(site))site='https://'+site;
+    if(site&&!/^https:\/\//i.test(site))site='';
+    var addr=$('add-addr').value.trim(),id='m'+Date.now().toString(36);
+    state.items.push({id:id,name:name,phone:$('add-phone').value.trim(),website:site,address:addr,status:'new',notes:'',log:[],addedAt:new Date().toISOString()});
+    sortItems();render();saved();
+    if(addr){
+      sync('Added. Looking up the address…');
+      geocode(addr).then(function(pos){
+        if(pos&&isFinite(pos.lat)&&isFinite(pos.lng)){save(id,{lat:pos.lat,lng:pos.lng});sync('Added and pinned on the map.')}
+        else sync("Added, but that address wasn't found on the map. Try a fuller street address.");
+      },function(){sync("Added, but the address lookup failed. It's on your list without a pin.")});
+    }
+    e.target.reset();
+  });
+
+  /* ---------- backup and restore ---------- */
+  $('bk-save').addEventListener('click',function(){
+    try{
+      var blob=new Blob([JSON.stringify({app:'gatineau-call-board',version:1,savedAt:new Date().toISOString(),items:state.items},null,2)],{type:'application/json'});
+      var a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='call-board-backup.json';
+      document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(a.href)},2000);
+      sync('Backup downloaded.');
+    }catch(err){sync('Could not create the backup file.')}
+  });
+  $('bk-pick').addEventListener('click',function(){$('bk-file').click()});
+  $('bk-file').addEventListener('change',function(e){
+    var file=e.target.files&&e.target.files[0];if(!file)return;
+    var rd=new FileReader();
+    rd.onload=function(){
+      try{
+        var data=JSON.parse(String(rd.result)),list=Array.isArray(data)?data:data.items;
+        if(!Array.isArray(list))throw new Error('bad file');
+        var n=0;
+        list.forEach(function(x){
+          if(!x||typeof x!=='object'||!x.id||!x.name)return;
+          var i=state.items.findIndex(function(y){return y.id===x.id});
+          if(i>=0)state.items[i]=x;else state.items.push(x);
+          n++;
+        });
+        sortItems();render();saved();
+        sync('Restored '+n+' businesses. '+(store()?'Saved on this device.':''));
+      }catch(err){sync("That file isn't a call board backup.")}
+      e.target.value='';
+    };
+    rd.readAsText(file);
+  });
+
+  /* ---------- start ---------- */
+  var first=loadItems();
+  state.items=first||[];
+  sortItems();
+  render();
+})();
+</script>
+</body>
+</html>
