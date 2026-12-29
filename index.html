@@ -59,7 +59,7 @@ button,input,textarea{font:inherit;color:inherit}
 <header class="top">
   <div>
     <h1>Gatineau call board</h1>
-    <p class="sub">Every business you plan to call. Log the result after each call and it stays here, so nobody gets called twice. <strong>GitHub link test ✓</strong></p>
+    <p class="sub">Every business you plan to call. Log the result after each call and it stays here, so nobody gets called twice.</p>
   </div>
   <div class="stats" id="stats" aria-live="polite">
     <div class="stat"><b id="n-todo">0</b><span>To call</span></div>
@@ -233,6 +233,45 @@ button,input,textarea{font:inherit;color:inherit}
   </section>
 </main>
 
+<style>
+/* refreshed look */
+:root{--bg:#f3f5f4;--band:#0d3b4a;--shadow:0 1px 2px rgba(13,40,52,.06),0 8px 24px -12px rgba(13,40,52,.18)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0d151a;--band:#0a2833}}
+:root[data-theme="dark"]{--bg:#0d151a;--band:#0a2833}
+.top{max-width:none;padding:28px max(16px,calc((100% - 1208px)/2)) 56px;background:var(--band);color:#fff;gap:20px}
+.top h1{font-size:clamp(1.7rem,4vw,2.4rem)}
+.top p.sub{color:#b9d3da}
+.stat,.prog{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.14)}
+.stat b{font-size:1.9rem}
+.stat span,.prog span{color:#b9d3da}
+.prog .bar{background:rgba(255,255,255,.16)}
+.prog .bar i{background:#5ed0a0}
+.next{background:var(--surface);color:var(--ink);border:0;border-radius:14px;padding:14px 18px;box-shadow:var(--shadow)}
+.next .ph{background:var(--accent);color:var(--accent-ink);text-decoration:none;border-radius:10px;padding:10px 16px;font-weight:500}
+.next .ph::before,.contact .ph::before{content:"Call ";font-family:var(--font);font-weight:700}
+.next button{padding:10px 14px;border-radius:10px}
+.wrap{margin-top:-36px;gap:20px}
+.mapbox,.card,.add,.backup{border-color:transparent;box-shadow:var(--shadow);border-radius:16px}
+.lmap{height:clamp(320px,62vh,620px);border-radius:10px}
+.tabs{background:var(--surface);padding:6px;border-radius:14px;box-shadow:var(--shadow);gap:4px}
+.tab{border-color:transparent;background:transparent;border-radius:10px;flex:1 1 auto}
+.cards{gap:16px}
+.card{border-left:0;border-top:4px solid var(--c);padding:18px;gap:12px}
+.ttl h3{font-size:1.22rem}
+.chip{background:var(--bg)}
+.fit{gap:8px}
+.fit .pitch{font-size:.98rem;line-height:1.4}
+.fit summary{cursor:pointer;color:var(--accent);font-weight:600}
+.fit details span{display:block;margin-top:6px;color:var(--muted)}
+.contact{align-items:center;gap:10px 16px}
+.contact .ph{background:var(--accent);color:var(--accent-ink);text-decoration:none;border-radius:10px;padding:10px 16px}
+.acts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+.acts button{min-height:42px;border-radius:10px}
+.acts button.reset{grid-column:1/-1;border:0;min-height:28px;text-decoration:underline}
+.acts button[hidden]{display:none}
+.card textarea{border-radius:10px}
+@media (max-width:600px){.stats .stat{flex:1;min-width:0}.lmap{height:300px}.next .ph{flex:1 1 100%;text-align:center}.next .ph,.contact .ph{white-space:nowrap}.next button{flex:1}}
+</style>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
 (function(){
@@ -341,13 +380,13 @@ button,input,textarea{font:inherit;color:inherit}
    +'<div class="acts" role="group" aria-label="Log a call result"></div>'
    +'<label>Notes from the call<textarea rows="2" placeholder="Who you spoke to, what they said, when to call back"></textarea></label>'
    +'<p class="last"></p>'
-   +'<details><summary>Call history</summary><ol></ol></details>'
+   +'<details class="hist"><summary>Call history</summary><ol></ol></details>'
    +'<p class="nopin" hidden>No pin on the map. Add a full street address to this business to pin it.</p>';
   function addActButtons(acts){
     ORDER.forEach(function(s){var b=document.createElement('button');b.type='button';b.dataset.s=s;b.textContent=ST[s].label;acts.appendChild(b)});
-    var r=document.createElement('button');r.type='button';r.className='reset';r.dataset.s='new';r.textContent='Back to To call';acts.appendChild(r);
+    var r=document.createElement('button');r.type='button';r.className='reset';r.dataset.s='new';r.textContent='Undo: move back to To call';acts.appendChild(r);
   }
-  function setPressed(acts,s){Array.prototype.forEach.call(acts.querySelectorAll('button'),function(b){b.setAttribute('aria-pressed',String(b.dataset.s===s))})}
+  function setPressed(acts,s){Array.prototype.forEach.call(acts.querySelectorAll('button'),function(b){b.setAttribute('aria-pressed',String(b.dataset.s===s));if(b.classList.contains('reset'))b.hidden=s==='new'})}
   function makeCard(id){
     var a=document.createElement('article');a.className='card';a.dataset.id=id;a.innerHTML=SKEL;
     addActButtons(a.querySelector('.acts'));
@@ -373,11 +412,11 @@ button,input,textarea{font:inherit;color:inherit}
     if(typeof it.rating==='number')meta.push(it.rating.toFixed(1)+' on Google'+(it.reviews?' · '+it.reviews+' reviews':''));
     var mp=a.querySelector('.meta');mp.textContent=meta.join(' · ');mp.hidden=!meta.length;
     a.querySelector('.chip').textContent=ST[s].label;
-    var fit=a.querySelector('.fit');fit.textContent='';
+    var fit=a.querySelector('.fit');var wasOpen=!!fit.querySelector('details[open]');fit.textContent='';
     if(it.fitLabel||it.siteNote){
       if(it.fitLabel){var t=document.createElement('span');t.className='tag '+(it.fit||'');t.textContent=it.fitLabel;fit.appendChild(t)}
-      if(it.siteNote){var p=document.createElement('span');p.textContent=it.siteNote;fit.appendChild(p)}
-      if(it.pitch){var q=document.createElement('span');var bb=document.createElement('b');bb.textContent='Angle: ';q.appendChild(bb);q.appendChild(document.createTextNode(it.pitch));fit.appendChild(q)}
+      if(it.pitch){var q=document.createElement('span');q.className='pitch';q.textContent=it.pitch;fit.appendChild(q)}
+      if(it.siteNote){var w=document.createElement('details');w.open=wasOpen;var sm=document.createElement('summary');sm.textContent='About their website';var p=document.createElement('span');p.textContent=it.siteNote;w.appendChild(sm);w.appendChild(p);fit.appendChild(w)}
       fit.hidden=false;
     }else fit.hidden=true;
     var ph=a.querySelector('.ph');
@@ -391,7 +430,7 @@ button,input,textarea{font:inherit;color:inherit}
     var ta=a.querySelector('textarea');
     if(document.activeElement!==ta&&ta.value!==(it.notes||''))ta.value=it.notes||'';
     a.querySelector('.last').textContent=it.lastCalledAt?('Last result: '+ST[s].label+' · '+when(it.lastCalledAt)):'Not called yet.';
-    var dt=a.querySelector('details'),ol=dt.querySelector('ol');ol.textContent='';
+    var dt=a.querySelector('details.hist'),ol=dt.querySelector('ol');ol.textContent='';
     var log=(it.log||[]).slice().reverse();
     log.forEach(function(e){var li=document.createElement('li');li.textContent=when(e.at)+' — '+((ST[e.status]||{}).label||e.status);ol.appendChild(li)});
     dt.hidden=!log.length;
